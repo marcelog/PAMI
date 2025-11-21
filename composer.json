@@ -1,15 +1,15 @@
 {
-  "name": "marcelog/pami",
+  "name": "said-nizam-wevetel/pami",
   "type": "library",
   "description": "Asterisk Manager Interface (AMI) client for PHP, event driven, object oriented",
   "keywords": ["asterisk","ami","client","telephony","voip","event","action","manager","monitor"],
-  "homepage": "http://marcelog.github.com/PAMI",
+  "homepage": "https://github.com/SaidNizamWevetel/PAMI",
   "license": "Apache-2.0",
   "authors": [
     {
-      "name": "Marcelo Gornstein",
-      "email": "marcelog@gmail.com",
-      "homepage": "http://marcelog.github.com/",
+      "name": "Nizamuddin Nadim",
+      "email": "said.nizam@wevetel.com",
+      "homepage": "https://github.com/SaidNizamWevetel/PAMI",
       "role": "Developer"
     }
   ],
