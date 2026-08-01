@@ -32,6 +32,7 @@ namespace {
     $mockTimeCount = false;
     $mockTimeReturn = false;
     $mock_stream_socket_client = false;
+    $mock_stream_socket_timeout = null;
     $mock_stream_set_blocking = false;
     $mockFwrite = false;
     $mockFwriteReturn = false;
@@ -39,23 +40,6 @@ namespace {
     $mockFgets = false;
     $mockFgetsCount = 0;
     $mockFreadReturn = false;
-    $standardAMIStart = array(
-   		'Asterisk Call Manager/1.1',
-   		'Response: Success',
-   		'ActionID: 1432.123',
-   		'Message: Authentication accepted',
-        '',
-        'Response: Goodbye',
-        'ActionID: 1432.123',
-        'Message: Thanks for all the fish.',
-        ''
-    );
-    $standardAMIStartBadLogin = array(
-   		'Asterisk Call Manager/1.1',
-   		'Response: Error', // also tests behavior when asterisk does not return an actionid
-   		'Message: Authentication accepted',
-        ''
-    );
 }
 namespace PAMI\Message\Action {
     function microtime() {
@@ -83,6 +67,13 @@ namespace PAMI\Client\Impl {
     }
     function stream_socket_client($remote_socket, &$errno = null, &$errstr = null, $timeout = null, $flags = null, $context = null) {
         global $mock_stream_socket_client;
+        global $mock_stream_socket_timeout;
+        $mock_stream_socket_timeout = $timeout;
+        if ($mock_stream_socket_client === 'fail') {
+            $errno = 110;
+            $errstr = 'Connection timed out';
+            return false;
+        }
         if (isset($mock_stream_socket_client) && $mock_stream_socket_client === true) {
         } else {
             return \stream_socket_client($remote_socket, $errno, $errstr, $timeout, $flags, $context);
@@ -189,18 +180,16 @@ namespace PAMI\Client\Impl {
  * @license    http://marcelog.github.com/ Apache License 2.0
  * @link       http://marcelog.github.com/
  */
-class Test_Client extends \PHPUnit_Framework_TestCase
+class Test_Client extends \PHPUnit\Framework\TestCase
 {
     private $_properties = array();
 
-    public function setUp()
+    protected function setUp(): void
     {
         $this->_properties = array();
     }
 
-    /**
-     * @test
-     */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function can_get_client()
     {
         $options = array(
@@ -212,12 +201,14 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         	'read_timeout' => 10
         );
 	    $client = new \PAMI\Client\Impl\ClientImpl($options);
+        $this->assertInstanceOf(\PAMI\Client\Impl\ClientImpl::class, $client);
     }
-    /**
-     * @test
-     */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function can_connect_timeout()
     {
+        global $mock_stream_socket_client;
+        global $mock_stream_socket_timeout;
+        $mock_stream_socket_client = 'fail';
         $options = array(
         	'host' => '2.3.4.5',
             'scheme' => 'tcp://',
@@ -227,22 +218,21 @@ class Test_Client extends \PHPUnit_Framework_TestCase
             'connect_timeout' => 3,
         	'read_timeout' => 10
         );
-        $start = time();
+        $exception = null;
         try
         {
 	        $client = new \PAMI\Client\Impl\ClientImpl($options);
 	        $client->open();
         } catch(\Exception $e) {
+            $exception = $e;
         }
-        $length = time() - $start;
-        $this->assertTrue($length >= 2 && $length <= 5);
+        $this->assertSame(3, $mock_stream_socket_timeout);
+        $this->assertInstanceOf(\PAMI\Client\Exception\ClientException::class, $exception);
     }
-    /**
-     * @test
-     * @expectedException \PAMI\Client\Exception\ClientException
-     */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function can_detect_other_peer()
     {
+        $this->expectException(\PAMI\Client\Exception\ClientException::class);
         global $mock_stream_socket_client;
         global $mock_stream_set_blocking;
         $mock_stream_socket_client = true;
@@ -256,21 +246,18 @@ class Test_Client extends \PHPUnit_Framework_TestCase
             'connect_timeout' => 10,
         	'read_timeout' => 10
         );
-        $read = array('Whatever');
+        $read = array("Whatever");
         $write = array();
         setFgetsMock($read, $write);
         $client = new \PAMI\Client\Impl\ClientImpl($options);
 	    $client->open();
     }
-    /**
-     * @test
-     */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function can_register_event_listener()
     {
         global $mock_stream_socket_client;
         global $mock_stream_set_blocking;
         global $mockTime;
-        global $standardAMIStart;
         $mockTime = true;
         $mock_stream_socket_client = true;
         $mock_stream_set_blocking = true;
@@ -286,7 +273,7 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $write = array(
         	"action: Login\r\nactionid: 1432.123\r\nusername: asd\r\nsecret: asd\r\n"
         );
-        setFgetsMock($standardAMIStart, $write);
+        setFgetsMock(standardAMIStart(), $write);
         $client = new \PAMI\Client\Impl\ClientImpl($options);
         $client->registerEventListener(new SomeListenerClass);
 	    $client->open();
@@ -307,15 +294,12 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $this->assertTrue($event instanceof \PAMI\Message\Event\PeerStatusEvent);
     }
 
-    /**
-     * @test
-     */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function can_register_closure_event_listener()
     {
         global $mock_stream_socket_client;
         global $mock_stream_set_blocking;
         global $mockTime;
-        global $standardAMIStart;
         $mockTime = true;
         $mock_stream_socket_client = true;
         $mock_stream_set_blocking = true;
@@ -331,7 +315,7 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $write = array(
         	"action: Login\r\nactionid: 1432.123\r\nusername: asd\r\nsecret: asd\r\n"
         );
-        setFgetsMock($standardAMIStart, $write);
+        setFgetsMock(standardAMIStart(), $write);
         $client = new \PAMI\Client\Impl\ClientImpl($options);
         $resultVariable = false;
         $client->registerEventListener(function ($event) use (&$resultVariable) {
@@ -354,15 +338,12 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $this->assertTrue($resultVariable instanceof \PAMI\Message\Event\PeerStatusEvent);
     }
 
-    /**
-     * @test
-     */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function can_register_method_event_listener()
     {
         global $mock_stream_socket_client;
         global $mock_stream_set_blocking;
         global $mockTime;
-        global $standardAMIStart;
         $mockTime = true;
         $mock_stream_socket_client = true;
         $mock_stream_set_blocking = true;
@@ -378,7 +359,7 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $write = array(
         	"action: Login\r\nactionid: 1432.123\r\nusername: asd\r\nsecret: asd\r\n"
         );
-        setFgetsMock($standardAMIStart, $write);
+        setFgetsMock(standardAMIStart(), $write);
         $client = new \PAMI\Client\Impl\ClientImpl($options);
         $resultVariable = false;
         $listener = new SomeListenerClass;
@@ -401,15 +382,12 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $this->assertTrue($event instanceof \PAMI\Message\Event\PeerStatusEvent);
     }
 
-    /**
-     * @test
-     */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function can_unregister_event_listener()
     {
         global $mock_stream_socket_client;
         global $mock_stream_set_blocking;
         global $mockTime;
-        global $standardAMIStart;
         $mockTime = true;
         $mock_stream_socket_client = true;
         $mock_stream_set_blocking = true;
@@ -425,7 +403,7 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $write = array(
         	"action: Login\r\nactionid: 1432.123\r\nusername: asd\r\nsecret: asd\r\n"
         );
-        setFgetsMock($standardAMIStart, $write);
+        setFgetsMock(standardAMIStart(), $write);
         $client = new \PAMI\Client\Impl\ClientImpl($options);
         SomeListenerClass::$event = null;
         $id = $client->registerEventListener(new SomeListenerClass);
@@ -447,15 +425,12 @@ class Test_Client extends \PHPUnit_Framework_TestCase
 	    $this->assertNull(SomeListenerClass::$event);
     }
 
-    /**
-     * @test
-     */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function can_filter_with_predicate()
     {
         global $mock_stream_socket_client;
         global $mock_stream_set_blocking;
         global $mockTime;
-        global $standardAMIStart;
         $mockTime = true;
         $mock_stream_socket_client = true;
         $mock_stream_set_blocking = true;
@@ -471,7 +446,7 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $write = array(
         	"action: Login\r\nactionid: 1432.123\r\nusername: asd\r\nsecret: asd\r\n"
         );
-        setFgetsMock($standardAMIStart, $write);
+        setFgetsMock(standardAMIStart(), $write);
         $client = new \PAMI\Client\Impl\ClientImpl($options);
         $resultVariable = false;
         $client->registerEventListener(
@@ -498,15 +473,12 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $this->assertFalse($resultVariable);
     }
 
-    /**
-     * @test
-     */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function can_login()
     {
         global $mock_stream_socket_client;
         global $mock_stream_set_blocking;
         global $mockTime;
-        global $standardAMIStart;
         $mockTime = true;
         $mock_stream_socket_client = true;
         $mock_stream_set_blocking = true;
@@ -522,21 +494,18 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $write = array(
         	"action: Login\r\nactionid: 1432.123\r\nusername: asd\r\nsecret: asd\r\n"
         );
-        setFgetsMock($standardAMIStart, $write);
+        setFgetsMock(standardAMIStart(), $write);
         $client = new \PAMI\Client\Impl\ClientImpl($options);
 	    $client->open();
 	    $client->close();
     }
-    /**
-     * @test
-     * @expectedException \PAMI\Client\Exception\ClientException
-     */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function cannot_send()
     {
+        $this->expectException(\PAMI\Client\Exception\ClientException::class);
         global $mock_stream_socket_client;
         global $mock_stream_set_blocking;
         global $mockTime;
-        global $standardAMIStart;
         $mockTime = true;
         $mock_stream_socket_client = true;
         $mock_stream_set_blocking = true;
@@ -552,21 +521,18 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $write = array(
         	'fwrite error'
         );
-        setFgetsMock($standardAMIStart, $write);
+        setFgetsMock(standardAMIStart(), $write);
         $client = new \PAMI\Client\Impl\ClientImpl($options);
 	    $client->open();
     }
 
-    /**
-     * @test
-     * @expectedException \PAMI\Client\Exception\ClientException
-     */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function cannot_login()
     {
+        $this->expectException(\PAMI\Client\Exception\ClientException::class);
         global $mock_stream_socket_client;
         global $mock_stream_set_blocking;
         global $mockTime;
-        global $standardAMIStartBadLogin;
         $mockTime = true;
         $mock_stream_socket_client = true;
         $mock_stream_set_blocking = true;
@@ -582,20 +548,17 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $write = array(
         	"action: Login\r\nactionid: 1432.123\r\nusername: asd\r\nsecret: asd\r\n"
         );
-        setFgetsMock($standardAMIStartBadLogin, $write);
+        setFgetsMock(standardAMIStartBadLogin(), $write);
         $client = new \PAMI\Client\Impl\ClientImpl($options);
 	    $client->open();
     }
-    /**
-     * @test
-     * @expectedException \PAMI\Client\Exception\ClientException
-     */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function cannot_read()
     {
+        $this->expectException(\PAMI\Client\Exception\ClientException::class);
         global $mock_stream_socket_client;
         global $mock_stream_set_blocking;
         global $mockTime;
-        global $standardAMIStart;
         $mockTime = true;
         $mock_stream_socket_client = true;
         $mock_stream_set_blocking = true;
@@ -611,22 +574,19 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $write = array(
         	"action: Login\r\nactionid: 1432.123\r\nusername: asd\r\nsecret: asd\r\n"
         );
-        setFgetsMock($standardAMIStart, $write);
+        setFgetsMock(standardAMIStart(), $write);
         $client = new \PAMI\Client\Impl\ClientImpl($options);
 	    $client->open();
         setFgetsMock(array(false), $write);
         $client->send(new \PAMI\Message\Action\LoginAction('asd', 'asd'));
     }
-    /**
-     * @test
-     * @expectedException \PAMI\Client\Exception\ClientException
-     */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function cannot_read_by_read_timeout()
     {
+        $this->expectException(\PAMI\Client\Exception\ClientException::class);
         global $mock_stream_socket_client;
         global $mock_stream_set_blocking;
         global $mockTime;
-        global $standardAMIStart;
         $mockTime = true;
         $mock_stream_socket_client = true;
         $mock_stream_set_blocking = true;
@@ -642,7 +602,7 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $write = array(
         	"action: Login\r\nactionid: 1432.123\r\nusername: asd\r\nsecret: asd\r\n"
         );
-        setFgetsMock($standardAMIStart, $write);
+        setFgetsMock(standardAMIStart(), $write);
         $client = new \PAMI\Client\Impl\ClientImpl($options);
 	    $client->open();
         setFgetsMock(array(10, 4), $write);
@@ -650,15 +610,12 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $client->send(new \PAMI\Message\Action\LoginAction('asd', 'asd'));
         $this->assertEquals(\time() - $start, 10);
     }
-    /**
-     * @test
-     */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function can_get_response_with_associated_events()
     {
         global $mock_stream_socket_client;
         global $mock_stream_set_blocking;
         global $mockTime;
-        global $standardAMIStart;
         $mockTime = true;
         $mock_stream_socket_client = true;
         $mock_stream_set_blocking = true;
@@ -674,7 +631,7 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $write = array(
         	"action: Login\r\nactionid: 1432.123\r\nusername: asd\r\nsecret: asd\r\n"
         );
-        setFgetsMock($standardAMIStart, $write);
+        setFgetsMock(standardAMIStart(), $write);
         $client = new \PAMI\Client\Impl\ClientImpl($options);
         $client->registerEventListener(new SomeListenerClass);
 	    $client->open();
@@ -709,15 +666,12 @@ class Test_Client extends \PHPUnit_Framework_TestCase
 	    );
     }
 
-    /**
-     * @test
-     */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function can_serialize_response_and_events()
     {
         global $mock_stream_socket_client;
         global $mock_stream_set_blocking;
         global $mockTime;
-        global $standardAMIStart;
         $mockTime = true;
         $mock_stream_socket_client = true;
         $mock_stream_set_blocking = true;
@@ -733,7 +687,7 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $write = array(
         	"action: Login\r\nactionid: 1432.123\r\nusername: asd\r\nsecret: asd\r\n"
         );
-        setFgetsMock($standardAMIStart, $write);
+        setFgetsMock(standardAMIStart(), $write);
         $client = new \PAMI\Client\Impl\ClientImpl($options);
         $client->registerEventListener(new SomeListenerClass);
 	    $client->open();
@@ -762,15 +716,12 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $this->assertEquals($events[0]->getListItems(), 0);
     }
 
-    /**
-     * @test
-     */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function can_get_response_events_without_actionid_and_event()
     {
         global $mock_stream_socket_client;
         global $mock_stream_set_blocking;
         global $mockTime;
-        global $standardAMIStart;
         $mockTime = true;
         $mock_stream_socket_client = true;
         $mock_stream_set_blocking = true;
@@ -786,7 +737,7 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $write = array(
         	"action: Login\r\nactionid: 1432.123\r\nusername: asd\r\nsecret: asd\r\n"
         );
-        setFgetsMock($standardAMIStart, $write);
+        setFgetsMock(standardAMIStart(), $write);
         $client = new \PAMI\Client\Impl\ClientImpl($options);
         $client->registerEventListener(new SomeListenerClass);
 	    $client->open();
@@ -818,9 +769,7 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $this->assertEquals($events[1]->getListItems(), 0);
     }
 
-    /**
-     * @test
-     */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function can_get_set_variable()
     {
         $now = time();
@@ -831,9 +780,7 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $this->assertNull($action->getVariable('variable2'));
     }
 
-    /**
-     * @test
-     */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function can_get_set_variable_with_multiple_values()
     {
         global $mockTime;
@@ -854,15 +801,12 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $this->assertEquals($text, $action->serialize());
     }
 
-    /**
-     * @test
-     */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function can_report_unknown_event()
     {
         global $mock_stream_socket_client;
         global $mock_stream_set_blocking;
         global $mockTime;
-        global $standardAMIStart;
         $mockTime = true;
         $mock_stream_socket_client = true;
         $mock_stream_set_blocking = true;
@@ -878,7 +822,7 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $write = array(
         	"action: Login\r\nactionid: 1432.123\r\nusername: asd\r\nsecret: asd\r\n"
         );
-        setFgetsMock($standardAMIStart, $write);
+        setFgetsMock(standardAMIStart(), $write);
         $client = new \PAMI\Client\Impl\ClientImpl($options);
         $client->registerEventListener(new SomeListenerClass);
 	    $client->open();
@@ -897,18 +841,17 @@ class Test_Client extends \PHPUnit_Framework_TestCase
     }
 
     /**
-     * @test
      * @group channel_vars
      * ChanVariable is sent without a channel name and without a "channel"
      * key.
      * https://github.com/marcelog/PAMI/issues/85
      */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function can_get_channel_variables_without_default_channel_name()
     {
         global $mock_stream_socket_client;
         global $mock_stream_set_blocking;
         global $mockTime;
-        global $standardAMIStart;
         $mockTime = true;
         $mock_stream_socket_client = true;
         $mock_stream_set_blocking = true;
@@ -924,7 +867,7 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $write = array(
             "action: Login\r\nactionid: 1432.123\r\nusername: asd\r\nsecret: asd\r\n"
         );
-        setFgetsMock($standardAMIStart, $write);
+        setFgetsMock(standardAMIStart(), $write);
         $client = new \PAMI\Client\Impl\ClientImpl($options);
         $client->registerEventListener(new SomeListenerClass);
         $client->open();
@@ -963,17 +906,16 @@ class Test_Client extends \PHPUnit_Framework_TestCase
 
 
     /**
-     * @test
      * @group channel_vars
      * ChanVariable is sent without a channel name but with a "channel" key.
      * https://github.com/marcelog/PAMI/issues/85
      */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function can_get_channel_variables_with_default_channel_name()
     {
         global $mock_stream_socket_client;
         global $mock_stream_set_blocking;
         global $mockTime;
-        global $standardAMIStart;
         $mockTime = true;
         $mock_stream_socket_client = true;
         $mock_stream_set_blocking = true;
@@ -989,7 +931,7 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $write = array(
             "action: Login\r\nactionid: 1432.123\r\nusername: asd\r\nsecret: asd\r\n"
         );
-        setFgetsMock($standardAMIStart, $write);
+        setFgetsMock(standardAMIStart(), $write);
         $client = new \PAMI\Client\Impl\ClientImpl($options);
         $client->registerEventListener(new SomeListenerClass);
         $client->open();
@@ -1033,17 +975,16 @@ class Test_Client extends \PHPUnit_Framework_TestCase
     }
 
     /**
-     * @test
      * @group channel_vars
      * ChanVariable is sent with a channel name and with a "channel" key.
      * https://github.com/marcelog/PAMI/issues/85
      */
+    #[\PHPUnit\Framework\Attributes\Test]
     public function can_get_channel_variables()
     {
         global $mock_stream_socket_client;
         global $mock_stream_set_blocking;
         global $mockTime;
-        global $standardAMIStart;
         $mockTime = true;
         $mock_stream_socket_client = true;
         $mock_stream_set_blocking = true;
@@ -1059,7 +1000,7 @@ class Test_Client extends \PHPUnit_Framework_TestCase
         $write = array(
             "action: Login\r\nactionid: 1432.123\r\nusername: asd\r\nsecret: asd\r\n"
         );
-        setFgetsMock($standardAMIStart, $write);
+        setFgetsMock(standardAMIStart(), $write);
         $client = new \PAMI\Client\Impl\ClientImpl($options);
         $client->registerEventListener(new SomeListenerClass);
         $client->open();

@@ -40,17 +40,79 @@ namespace PAMI\Client\Impl {
  * @license    http://marcelog.github.com/ Apache License 2.0
  * @link       http://marcelog.github.com/
  */
-class Test_Events extends \PHPUnit_Framework_TestCase
+class Test_Events extends \PHPUnit\Framework\TestCase
 {
     private $_properties = array();
 
-    public function setUp()
+    protected function setUp(): void
     {
         $this->_properties = array();
     }
-    /**
-     * @test
-     */
+
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function newstate_exposes_standard_routing_headers(): void
+    {
+        $message = implode("\r\n", array(
+            'Event: Newstate',
+            'Context: from-internal',
+            'Exten: 123',
+            'Linkedid: 123456.1',
+            'Uniqueid: 123456.2',
+            'Channel: SIP/test-0001',
+            '',
+        ));
+
+        $event = \PAMI\Message\Event\Factory\Impl\EventFactoryImpl::createFromRaw($message);
+
+        $this->assertInstanceOf(\PAMI\Message\Event\NewstateEvent::class, $event);
+        $this->assertSame('from-internal', $event->getContext());
+        $this->assertSame('123', $event->getExten());
+        $this->assertSame('123456.1', $event->getLinkedid());
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function newchannel_exposes_linkedid_header(): void
+    {
+        $message = implode("\r\n", array(
+            'Event: Newchannel',
+            'Linkedid: 123456.1',
+            'Uniqueid: 123456.2',
+            'Channel: SIP/test-0001',
+            '',
+        ));
+
+        $event = \PAMI\Message\Event\Factory\Impl\EventFactoryImpl::createFromRaw($message);
+
+        $this->assertInstanceOf(\PAMI\Message\Event\NewchannelEvent::class, $event);
+        $this->assertSame('123456.1', $event->getLinkedid());
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function hangup_inherits_standard_channel_header_getters(): void
+    {
+        $message = implode("\r\n", array(
+            'Event: Hangup',
+            'ConnectedLineNum: 2192003513',
+            'ConnectedLineName: Test',
+            'Context: from-internal',
+            'Exten: 123',
+            'Linkedid: 123456.1',
+            'Uniqueid: 123456.2',
+            'Channel: SIP/test-0001',
+            '',
+        ));
+
+        $event = \PAMI\Message\Event\Factory\Impl\EventFactoryImpl::createFromRaw($message);
+
+        $this->assertInstanceOf(\PAMI\Message\Event\HangupEvent::class, $event);
+        $this->assertSame('2192003513', $event->getConnectedLineNum());
+        $this->assertSame('Test', $event->getConnectedLineName());
+        $this->assertSame('from-internal', $event->getContext());
+        $this->assertSame('123', $event->getExten());
+        $this->assertSame('123456.1', $event->getLinkedid());
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
     public function can_report_events()
     {
         $eventNames = array(
@@ -326,6 +388,11 @@ class Test_Events extends \PHPUnit_Framework_TestCase
                 'CallerIdName' => 'CallerIdName',
                 'CallerIdNum' => 'CallerIdNum',
                 'Channel' => 'Channel',
+                'ConnectedLineName' => 'ConnectedLineName',
+                'ConnectedLineNum' => 'ConnectedLineNum',
+                'Context' => 'Context',
+                'Exten' => 'Exten',
+                'Linkedid' => 'Linkedid',
                 'Privilege' => 'Privilege',
         		'UniqueID' => 'UniqueID',
                 'Cause' => 'Cause',
@@ -398,6 +465,7 @@ class Test_Events extends \PHPUnit_Framework_TestCase
             ),
             'Newchannel' => array(
         		'UniqueID' => 'UniqueID',
+                'Linkedid' => 'Linkedid',
                 'CallerIdName' => 'CallerIdName',
                 'CallerIdNum' => 'CallerIdNum',
                 'ChannelStateDesc' => 'ChannelStateDesc',
@@ -422,6 +490,9 @@ class Test_Events extends \PHPUnit_Framework_TestCase
         	'Newstate' => array(
                 'CallerIdName' => 'CallerIdName',
                 'CallerIdNum' => 'CallerIdNum',
+                'Context' => 'Context',
+                'Exten' => 'Exten',
+                'Linkedid' => 'Linkedid',
                 'UniqueID' => 'UniqueID',
                 'ChannelStateDesc' => 'ChannelStateDesc',
                 'ChannelState' => 'ChannelState',
@@ -1519,7 +1590,6 @@ class Test_Events extends \PHPUnit_Framework_TestCase
         global $mock_stream_socket_client;
         global $mock_stream_set_blocking;
         global $mockTime;
-        global $standardAMIStart;
         $eventClass = "\\PAMI\\Message\\Event\\" . $eventName . 'Event';
         $mockTime = true;
         $mock_stream_socket_client = true;
@@ -1536,7 +1606,7 @@ class Test_Events extends \PHPUnit_Framework_TestCase
         $write = array(
         	"action: Login\r\nactionid: 1432.123\r\nusername: asd\r\nsecret: asd\r\n"
         );
-        setFgetsMock($standardAMIStart, $write);
+        setFgetsMock(standardAMIStart(), $write);
         $client = new \PAMI\Client\Impl\ClientImpl($options);
         $client->registerEventListener(new SomeListenerClass);
 	    $client->open();
